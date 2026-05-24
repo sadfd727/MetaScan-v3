@@ -233,7 +233,15 @@ app.use(express.json({ limit: '10mb' }));
 app.use('/uploads', express.static(UPLOADS_DIR));
 
 app.get('/api/health', function(req, res) {
-    res.json({ status: 'ok', timestamp: new Date().toISOString(), wsPort: WS_PORT });
+    res.json({
+        status: 'ok',
+        timestamp: new Date().toISOString(),
+        wsPort: WS_PORT,
+        nodeVersion: process.version,
+        aiConfigured: !!AI_API_KEY,
+        aiModel: AI_API_KEY ? 'deepseek-chat' : 'none',
+        envPort: process.env.PORT || '3001'
+    });
 });
 
 app.post('/api/auth/login', rateLimiter(15 * 60 * 1000, 20), function(req, res) {
