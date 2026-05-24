@@ -1,7 +1,7 @@
 import { showNotification } from './notifications.js';
 import { safeGetItem, safeSetItem, safeParseJSON } from './storage.js';
 
-var CHAT_API_URL = 'http://localhost:3001/api/chat';
+var CHAT_API_URL = '/api/chat';
 
 var isChatOpen = false;
 var isWaiting = false;

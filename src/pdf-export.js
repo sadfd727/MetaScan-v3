@@ -19,7 +19,7 @@ import {
 
 import { safeParseJSON, safeGetItem, safeSetItem } from './storage.js';
 
-var EXPORT_API_BASE = 'http://localhost:3001/api/export';
+var EXPORT_API_BASE = '/api/export';
 
 var METABOLITES_KEYS = [
     'GLU', 'TC', 'TG', 'HDL_C', 'LDL_C', 'UA', 'ALT', 'AST',
@@ -214,7 +214,7 @@ function fallbackExportPDF(reportData) {
             exportHTMLToPDFLegacy(html, 'MetaScan健康报告_' + new Date().toISOString().split('T')[0]);
         }
     } else {
-        showNotification('PDF导出失败，请确认服务器已启动（localhost:3001）', 'error');
+        showNotification('PDF导出失败，请确认服务器连接正常', 'error');
     }
 }
 
@@ -518,7 +518,7 @@ export function exportReportAsExcel() {
     }).catch(function(err) {
         hideExportProgress();
         console.error('Excel导出失败:', err.message);
-        showNotification('Excel导出失败，请确认服务器已启动（localhost:3001）', 'error');
+        showNotification('Excel导出失败，请确认服务器连接正常', 'error');
     });
 }
 

@@ -2,10 +2,7 @@ import { showNotification } from './notifications.js';
 import { hashPassword, verifyPassword } from './utils.js';
 import { persistSession, restoreSession, clearSession, clearCredentials, saveCredentials, isRememberEnabled, autoFillLoginForm } from './auth-persistence.js';
 
-var API_BASE_URL = 'http://localhost:3001';
-if (typeof window !== 'undefined' && window.location && window.location.port === '3001') {
-    API_BASE_URL = '';
-}
+var API_BASE_URL = '';
 
 function serverLogin(username, password) {
     return new Promise(function(resolve, reject) {

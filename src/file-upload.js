@@ -1,4 +1,4 @@
-var API_BASE = 'http://localhost:3001/api';
+var API_BASE = '/api';
 
 function uploadFile(file, onProgress, onComplete, onError) {
     var formData = new FormData();

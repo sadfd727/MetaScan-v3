@@ -1,4 +1,4 @@
-var WS_URL = 'ws://localhost:3001/ws';
+var WS_URL = (typeof location !== 'undefined' ? (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws' : 'ws://localhost:3001/ws');
 var ws = null;
 var reconnectTimer = null;
 var messageHandlers = {};
