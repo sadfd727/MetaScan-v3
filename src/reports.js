@@ -217,6 +217,9 @@ export function renderReport(result, containerId) {
     // 关键指标摘要卡片
     html += generateKeyMetricsSummary(result);
     
+    // ====== 风险亚型分层 ======
+    html += generateRiskSubtypeSection(result);
+    
     // ====== 第3节：异常指标 ======
     if (result.matchResults && result.matchResults.length > 0) {
         html += `<div id="report-section-abnormal">`;
@@ -2362,4 +2365,284 @@ function generateFingerprintReferenceSection() {
         console.error('[Reports] 指纹库渲染异常:', e);
         return '';
     }
+}
+
+// ==================== 风险亚型分层 ====================
+export function classifyRiskSubtype(result) {
+    var matchResults = result.matchResults || [];
+    var pathwayScores = result.pathwayScores || {};
+    var subtypes = [];
+
+    // 辅助：根据metaboliteId查找matchResult
+    function findMatch(id) {
+        return matchResults.find(function(m) { return m.metaboliteId === id; });
+    }
+
+    // 辅助：判断代谢物状态是否异常
+    function isHigh(id) { var m = findMatch(id); return m && m.status === 'high'; }
+    function isLow(id) { var m = findMatch(id); return m && m.status === 'low'; }
+    function isAbnormal(id) { var m = findMatch(id); return m && (m.status === 'high' || m.status === 'low'); }
+
+    // ====== 1. 运动不足型：支链氨基酸高 + 能量代谢低 ======
+    var bcaaIndicators = ['3_HIVA', 'CITRACONIC_ACID']; // 亮氨酸降解产物、支链氨基酸降解
+    var energyIndicators = ['MALIC_ACID', 'R_3HB']; // TCA循环中间体、酮体
+    var bcaaHighCount = 0, bcaaTotal = 0;
+    var energyLowCount = 0, energyTotal = 0;
+
+    bcaaIndicators.forEach(function(id) {
+        var m = findMatch(id);
+        if (m) { bcaaTotal++; if (m.status === 'high') bcaaHighCount++; }
+    });
+    energyIndicators.forEach(function(id) {
+        var m = findMatch(id);
+        if (m) { energyTotal++; if (m.status === 'low') energyLowCount++; }
+    });
+
+    var exerciseScore = 0;
+    if (bcaaTotal > 0) exerciseScore += (bcaaHighCount / bcaaTotal) * 50;
+    if (energyTotal > 0) exerciseScore += (energyLowCount / energyTotal) * 50;
+    // 有机酸代谢通路低也提示能量代谢低
+    if (pathwayScores.organic_acid && pathwayScores.organic_acid < 30) exerciseScore += 20;
+
+    var exerciseDetail = [];
+    bcaaIndicators.forEach(function(id) { var m = findMatch(id); if (m) exerciseDetail.push({ id: id, name: m.name, status: m.status, level: m.status === 'high' ? '↑' : '正常' }); });
+    energyIndicators.forEach(function(id) { var m = findMatch(id); if (m) exerciseDetail.push({ id: id, name: m.name, status: m.status, level: m.status === 'low' ? '↓' : '正常' }); });
+
+    if (exerciseScore >= 30 || (bcaaHighCount > 0 && energyLowCount > 0)) {
+        subtypes.push({
+            id: 'sedentary',
+            name: '运动不足型',
+            icon: '🏃',
+            color: '#f59e0b',
+            bgColor: '#fffbeb',
+            borderColor: '#fcd34d',
+            score: Math.min(exerciseScore, 100),
+            description: '支链氨基酸代谢产物偏高，同时TCA循环中间体偏低，符合运动不足型代谢特征。规律运动可有效改善此类代谢失衡。',
+            detail: exerciseDetail,
+            riskLevel: exerciseScore >= 60 ? 'high' : exerciseScore >= 30 ? 'moderate' : 'low',
+            advice: {
+                diet: '增加优质蛋白摄入（鸡肉、鱼肉、鸡蛋），补充B族维生素（全谷物、绿叶蔬菜），控制精制糖。',
+                exercise: '每周至少150分钟中等强度有氧运动（快走、慢跑、游泳），辅以每周2-3次力量训练。',
+                lifestyle: '保证每天7-8小时睡眠，避免久坐，每小时起身活动5-10分钟。'
+            }
+        });
+    }
+
+    // ====== 2. 肥胖代谢紊乱型：BMI相关指纹高 ======
+    var obesityIndicators = ['O_PEA', 'ERYTHRITOL', 'TYRAMINE'];
+    var obHighCount = 0, obTotal = 0;
+    obesityIndicators.forEach(function(id) {
+        var m = findMatch(id);
+        if (m) { obTotal++; if (m.status === 'high') obHighCount++; }
+    });
+
+    var obesityScore = 0;
+    if (obTotal > 0) obesityScore += (obHighCount / obTotal) * 50;
+    // 有机酸与氨基酸通路同时偏高提示代谢超载
+    if (pathwayScores.organic_acid && pathwayScores.organic_acid > 50) obesityScore += 25;
+    if (pathwayScores.amino_acid && pathwayScores.amino_acid > 50) obesityScore += 25;
+
+    var obesityDetail = [];
+    obesityIndicators.forEach(function(id) { var m = findMatch(id); if (m) obesityDetail.push({ id: id, name: m.name, status: m.status, level: m.status === 'high' ? '↑' : '正常' }); });
+
+    if (obesityScore >= 30 || obHighCount >= 2) {
+        subtypes.push({
+            id: 'obesity_metabolic',
+            name: '肥胖代谢紊乱型',
+            icon: '⚖️',
+            color: '#ef4444',
+            bgColor: '#fef2f2',
+            borderColor: '#fca5a5',
+            score: Math.min(obesityScore, 100),
+            description: '磷脂代谢及糖醇代谢相关指标偏高，提示可能存在肥胖相关的代谢紊乱。建议关注体重管理和脂代谢健康。',
+            detail: obesityDetail,
+            riskLevel: obesityScore >= 60 ? 'high' : obesityScore >= 30 ? 'moderate' : 'low',
+            advice: {
+                diet: '控制总热量摄入，减少高脂高糖食物，增加膳食纤维（蔬菜、全谷物），选择低GI主食。',
+                exercise: '每周至少200分钟中等强度运动，结合高强度间歇训练(HIIT)提升代谢率。',
+                lifestyle: '定期监测体重、腰围，保持BMI在18.5-24.0范围，避免夜间进食。'
+            }
+        });
+    }
+
+    // ====== 3. 糖代谢异常型：血糖相关指纹高 ======
+    var glucoseIndicators = ['D_GLUCOSE_Na', 'D_GLUCOSE_K', 'ERYTHRITOL'];
+    var glucHighCount = 0, glucTotal = 0;
+    glucoseIndicators.forEach(function(id) {
+        var m = findMatch(id);
+        if (m) { glucTotal++; if (m.status === 'high') glucHighCount++; }
+    });
+
+    var glucoseScore = 0;
+    if (glucTotal > 0) glucoseScore += (glucHighCount / glucTotal) * 60;
+    if (pathwayScores.carbohydrate && pathwayScores.carbohydrate > 50) glucoseScore += 40;
+
+    var glucoseDetail = [];
+    glucoseIndicators.forEach(function(id) { var m = findMatch(id); if (m) glucoseDetail.push({ id: id, name: m.name, status: m.status, level: m.status === 'high' ? '↑' : m.status === 'low' ? '↓' : '正常' }); });
+
+    if (glucoseScore >= 30 || glucHighCount >= 1) {
+        subtypes.push({
+            id: 'glucose_abnormal',
+            name: '糖代谢异常型',
+            icon: '🍬',
+            color: '#dc2626',
+            bgColor: '#fff7ed',
+            borderColor: '#fdba74',
+            score: Math.min(glucoseScore, 100),
+            description: '血糖相关代谢物水平偏高，提示可能存在糖代谢异常风险。建议关注血糖调控，预防胰岛素抵抗的发生。',
+            detail: glucoseDetail,
+            riskLevel: glucoseScore >= 60 ? 'high' : glucoseScore >= 30 ? 'moderate' : 'low',
+            advice: {
+                diet: '严格控制精制糖和精制碳水摄入，增加膳食纤维（燕麦、豆类、蔬菜），采用低GI饮食模式。',
+                exercise: '餐后30分钟进行15-20分钟低强度步行，每周150分钟有氧运动结合力量训练。',
+                lifestyle: '定期监测空腹血糖和餐后血糖，保持规律作息，避免高糖饮料和零食。'
+            }
+        });
+    }
+
+    // ====== 4. 炎症饮食相关型：炎症标志物高 ======
+    var inflamIndicators = ['L_CYSTEINE_H', 'L_CYSTEINE_Na', 'TAURINE', 'PYROGLUTAMIC_ACID', 'HYPOTAURINE'];
+    var inflamAbnormalCount = 0, inflamTotal = 0;
+    var inflamDetail = [];
+    inflamIndicators.forEach(function(id) {
+        var m = findMatch(id);
+        if (m) {
+            inflamTotal++;
+            // 半胱氨酸低、牛磺酸低、焦谷氨酸高 = 氧化应激/炎症
+            var isInflamAbnormal = false;
+            if ((id.indexOf('CYSTEINE') !== -1 || id === 'TAURINE' || id === 'HYPOTAURINE') && m.status === 'low') isInflamAbnormal = true;
+            if (id === 'PYROGLUTAMIC_ACID' && m.status === 'high') isInflamAbnormal = true;
+            if (isInflamAbnormal) inflamAbnormalCount++;
+            inflamDetail.push({
+                id: id,
+                name: m.name,
+                status: m.status,
+                level: isInflamAbnormal ? (m.status === 'low' ? '↓' : '↑') : '正常',
+                abnormal: isInflamAbnormal
+            });
+        }
+    });
+
+    var inflamScore = 0;
+    if (inflamTotal > 0) inflamScore += (inflamAbnormalCount / inflamTotal) * 60;
+    if (pathwayScores.sulfur && pathwayScores.sulfur > 50) inflamScore += 40;
+
+    if (inflamScore >= 30 || inflamAbnormalCount >= 2) {
+        subtypes.push({
+            id: 'inflammatory_diet',
+            name: '炎症饮食相关型',
+            icon: '🔥',
+            color: '#e11d48',
+            bgColor: '#fff1f2',
+            borderColor: '#fda4af',
+            score: Math.min(inflamScore, 100),
+            description: '抗氧化防御标志物偏低，提示体内氧化应激水平偏高，可能与饮食习惯导致的慢性低度炎症有关。建议增加抗炎食物摄入。',
+            detail: inflamDetail,
+            riskLevel: inflamScore >= 60 ? 'high' : inflamScore >= 30 ? 'moderate' : 'low',
+            advice: {
+                diet: '增加抗炎食物：深海鱼（ω-3脂肪酸）、橄榄油、坚果、蓝莓、姜黄、绿茶。减少促炎食物：油炸食品、加工肉制品、高糖食品。',
+                exercise: '每周150分钟中等强度运动，避免过度剧烈运动加重氧化应激。',
+                lifestyle: '保证充足睡眠，管理压力（冥想、深呼吸），戒烟限酒，多摄入富含抗氧化物的蔬果。'
+            }
+        });
+    }
+
+    // 如果没有匹配到任何亚型，但有异常指标
+    if (subtypes.length === 0) {
+        var hasAnyAbnormal = matchResults.some(function(m) { return m.status === 'high' || m.status === 'low'; });
+        if (hasAnyAbnormal) {
+            subtypes.push({
+                id: 'other',
+                name: '其他代谢异常',
+                icon: '📊',
+                color: '#6366f1',
+                bgColor: '#eef2ff',
+                borderColor: '#a5b4fc',
+                score: result.overallRisk || 20,
+                description: '存在代谢指标异常，但未匹配到上述特定亚型。建议进行全面体检和专业医疗咨询。',
+                detail: [],
+                riskLevel: 'low',
+                advice: {
+                    diet: '均衡饮食，多样化摄入各类营养素。',
+                    exercise: '保持规律运动习惯。',
+                    lifestyle: '定期体检，关注代谢健康变化。'
+                }
+            });
+        }
+    }
+
+    return subtypes;
+}
+
+export function generateRiskSubtypeSection(result) {
+    var subtypes = classifyRiskSubtype(result);
+    if (subtypes.length === 0) return '';
+
+    var html = '';
+
+    // 仅显示有意义的亚型（非"其他"）
+    var meaningfulSubtypes = subtypes.filter(function(s) { return s.id !== 'other'; });
+
+    if (meaningfulSubtypes.length > 0) {
+        html += '<div id="report-section-subtype" class="data-card reveal-section" style="margin-bottom:28px;border-radius:20px;overflow:hidden;box-shadow:0 8px 32px rgba(0,0,0,0.06);border:1px solid rgba(99,102,241,0.2);">';
+        html += '<div style="padding:20px 28px;background:linear-gradient(135deg,#6366f1,#8b5cf6);color:white;">';
+        html += '<h4 style="margin:0;font-size:1.2rem;display:flex;align-items:center;gap:8px;">🧬 风险亚型分层</h4>';
+        html += '</div>';
+        html += '<div style="padding:28px;background:linear-gradient(135deg,#f8faff,#ffffff);">';
+        html += '<p style="color:#64748b;font-size:0.9rem;margin-bottom:20px;line-height:1.7;">基于代谢指纹图谱分析，系统自动识别以下风险亚型。每个亚型代表一种特定的代谢紊乱模式，有助于制定个性化的精准干预方案。</p>';
+
+        meaningfulSubtypes.forEach(function(st, idx) {
+            var riskBadge = st.riskLevel === 'high' ? '<span style="display:inline-block;padding:3px 12px;border-radius:14px;font-size:0.75rem;font-weight:700;color:#fff;background:#ef4444;">高风险</span>' :
+                            st.riskLevel === 'moderate' ? '<span style="display:inline-block;padding:3px 12px;border-radius:14px;font-size:0.75rem;font-weight:700;color:#fff;background:#f59e0b;">中等风险</span>' :
+                            '<span style="display:inline-block;padding:3px 12px;border-radius:14px;font-size:0.75rem;font-weight:700;color:#fff;background:#10b981;">低风险</span>';
+
+            html += '<div style="background:' + st.bgColor + ';border:1px solid ' + st.borderColor + ';border-radius:16px;padding:24px;margin-bottom:18px;transition:transform 0.3s,box-shadow 0.3s;">';
+            // Header
+            html += '<div style="display:flex;align-items:center;gap:12px;margin-bottom:16px;">';
+            html += '<div style="font-size:2rem;">' + st.icon + '</div>';
+            html += '<div style="flex:1;">';
+            html += '<h5 style="margin:0;color:#1e293b;font-size:1.1rem;font-weight:700;display:flex;align-items:center;gap:8px;">' + st.name + ' ' + riskBadge + '</h5>';
+            html += '<div style="margin-top:6px;display:flex;align-items:center;gap:8px;">';
+            html += '<div style="flex:1;height:6px;background:#e2e8f0;border-radius:3px;overflow:hidden;">';
+            html += '<div style="height:100%;width:' + Math.min(st.score, 100) + '%;background:' + st.color + ';border-radius:3px;transition:width 1.2s ease;"></div></div>';
+            html += '<span style="font-size:0.8rem;font-weight:700;color:' + st.color + ';">' + st.score.toFixed(0) + '%</span>';
+            html += '</div></div></div>';
+
+            // Description
+            html += '<p style="color:#475569;font-size:0.9rem;line-height:1.7;margin-bottom:16px;">' + st.description + '</p>';
+
+            // Related indicators
+            if (st.detail && st.detail.length > 0) {
+                html += '<div style="margin-bottom:16px;">';
+                html += '<h6 style="color:#475569;margin-bottom:8px;font-size:0.82rem;font-weight:600;">关联指标</h6>';
+                html += '<div style="display:flex;flex-wrap:wrap;gap:6px;">';
+                st.detail.forEach(function(d) {
+                    var dotColor = d.level === '↑' ? '#ef4444' : d.level === '↓' ? '#3b82f6' : '#10b981';
+                    var dotBg = d.level === '↑' ? '#fef2f2' : d.level === '↓' ? '#eff6ff' : '#f0fdf4';
+                    html += '<span style="background:' + dotBg + ';padding:4px 10px;border-radius:14px;font-size:0.75rem;color:#1e293b;font-weight:500;">' +
+                        '<span style="color:' + dotColor + ';font-weight:700;">' + d.level + '</span> ' + d.name + '</span>';
+                });
+                html += '</div></div>';
+            }
+
+            // Advice cards
+            html += '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;">';
+            html += '<div style="background:#fff;border-radius:12px;padding:14px;box-shadow:0 1px 4px rgba(0,0,0,0.04);">';
+            html += '<h6 style="color:#059669;margin:0 0 6px 0;font-size:0.8rem;font-weight:700;">🥗 饮食建议</h6>';
+            html += '<p style="font-size:0.76rem;color:#475569;line-height:1.5;margin:0;">' + st.advice.diet + '</p></div>';
+            html += '<div style="background:#fff;border-radius:12px;padding:14px;box-shadow:0 1px 4px rgba(0,0,0,0.04);">';
+            html += '<h6 style="color:#2563eb;margin:0 0 6px 0;font-size:0.8rem;font-weight:700;">🏋️ 运动建议</h6>';
+            html += '<p style="font-size:0.76rem;color:#475569;line-height:1.5;margin:0;">' + st.advice.exercise + '</p></div>';
+            html += '<div style="background:#fff;border-radius:12px;padding:14px;box-shadow:0 1px 4px rgba(0,0,0,0.04);">';
+            html += '<h6 style="color:#7c3aed;margin:0 0 6px 0;font-size:0.8rem;font-weight:700;">💡 生活方式</h6>';
+            html += '<p style="font-size:0.76rem;color:#475569;line-height:1.5;margin:0;">' + st.advice.lifestyle + '</p></div>';
+            html += '</div>';
+
+            html += '</div>';
+        });
+
+        html += '</div></div>';
+    }
+
+    return html;
 }
